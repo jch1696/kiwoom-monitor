@@ -279,13 +279,13 @@
         <div class="row" id="imp_msg">구글시트 → 다운로드 → CSV 또는 Excel(.xlsx). 날짜·Tier·거래구분(매수/매도)·체결단가·수량·수수료 열을 자동 인식합니다. (최신→과거 순서를 자동으로 시간순 정렬)</div>
       </div>
       <div class="fbar">
-        <label>시트 필터</label><select id="p_filter_sheet" onchange="drawPnl()"><option value="">전체</option></select>
+        <label>시트 필터</label><select id="p_filter_sheet" onchange="drawPnl(); showFeeOverride()"><option value="">전체</option></select>
         <span id="pnl_count" class="row"></span>
         <button class="ghost" style="padding:2px 9px;font-size:12px" onclick="recalcFees()" title="봇이 키움 실현손익에서 읽은 계좌별 실제 요율로 필터한 시트의 수수료를 다시 계산">수수료 재계산</button>
         <span style="margin-left:10px;color:#9aa0a6;font-size:12px">협의 요율</span>
         <input id="fee_ov_rate" type="number" step="0.001" min="0" placeholder="0.042" style="width:70px;padding:2px 6px;font-size:12px">%
         <span style="color:#9aa0a6;font-size:12px">적용일</span><input id="fee_ov_since" type="date" style="width:130px;padding:2px 6px;font-size:12px">
-        <button class="ghost" style="padding:2px 9px;font-size:12px" onclick="setFeeOverride()" title="모든 PC·시트에 협의 요율 적용(적용일 이후 실제 청산이 생기면 실측으로 자동 교체)">모든 PC에 적용</button>
+        <button class="ghost" style="padding:2px 9px;font-size:12px" id="fee_ov_btn" onclick="setFeeOverride()" title="시트 필터를 고르면 그 시트의 계좌만(적용일 전 기록은 그대로), '전체'면 모든 PC·시트에 협의 요율 적용">모든 PC에 적용</button>
         <span id="fee_ov_now" style="color:#9aa0a6;font-size:12px"></span>
         <button class="delx" onclick="delTradesFiltered()">필터한 것 삭제</button>
         <button class="delx" onclick="delTradesAll()">전체 삭제</button>
@@ -1803,41 +1803,74 @@ function sheetPayloadByName(name){ const s=Object.values(_sheets||{}).find(x=>x&
 // 계좌 수수료 — 봇이 키움 실현손익(수수료제세금)으로 역산한 시트별 실제 요율('__fees__'), 없으면 0.07%
 const FEE_RATE = 0.0007;
 let _feeRates = {};
-function feeRate(sheet){ const m=(_feeRates.by_sheet||{}); const v=Number(m[sheet]); return v>0 ? v : FEE_RATE; }
-function feeOf(sheet, price, qty){ return Math.round(price*qty*feeRate(sheet)*100)/100; }
+// date(YYYY-MM-DD, 없으면 오늘) 기준 요율. 시트(계좌)별 협의가 있으면 적용일 전은 이전 요율(prev). 알 수 없는 과거(전체 협의 적용일 전)는 null
+const _ymd = d => String(d||'').replace(/\D/g,'').slice(0,8);
+function feeRate(sheet, date){
+  const day=_ymd(date)||_ymd(new Date(Date.now()+9*3600e3).toISOString());
+  const so=((_feeRates.sheet_overrides||{})[sheet]);
+  if(so && Number(so.rate)>0){
+    if(day < String(so.since||'')) return Number(so.prev)>0 ? Number(so.prev) : null;
+    const today=_ymd(new Date(Date.now()+9*3600e3).toISOString()); const cur=Number((_feeRates.by_sheet||{})[sheet]);
+    return (today>=String(so.since||'') && cur>0) ? cur : Number(so.rate);
+  }
+  const go=_feeRates.override;
+  if(date && go && go.since && day < String(go.since)) return null;
+  const v=Number((_feeRates.by_sheet||{})[sheet]); return v>0 ? v : FEE_RATE;
+}
+function feeOf(sheet, price, qty, date){ const r=feeRate(sheet, date); return r==null ? null : Math.round(price*qty*r*100)/100; }
 function recomputeFee(){
   const price=parseFloat($('p_price')?$('p_price').value:'')||0;
   const qty=parseInt($('p_qty')?$('p_qty').value:'')||0;
   const sheet=$('p_sheet')?$('p_sheet').value.trim():'';
-  if($('p_fee')) $('p_fee').value = feeOf(sheet, price, qty).toFixed(2);
+  const pd=$('p_date')?$('p_date').value:''; if($('p_fee')) $('p_fee').value = (feeOf(sheet, price, qty, pd) ?? feeOf(sheet, price, qty)).toFixed(2);
 }
 // 협의 수수료율: 모든 PC 에 명령(24h 유지) + 웹이 쓰는 '__fees__' 도 즉시 갱신(적용일 이후 실측이 생기면 봇이 덮어씀)
 async function setFeeOverride(){
   const pct=parseFloat($('fee_ov_rate').value); const since=($('fee_ov_since').value||new Date().toISOString().slice(0,10)).replace(/-/g,'');
   if(!(pct>0)){ $('pnl_msg').textContent='협의 요율(%)을 입력하세요. 예: 0.042'; return; }
   const rate=pct/100;
-  if(!confirm(`모든 시트·PC에 수수료율 ${pct}% 를 ${since} 부터 적용할까요?`)) return;
-  const fees={...(_feeRates||{})}; fees.by_sheet={}; fees.by_account={};
-  Object.values(_sheets||{}).forEach(s=>{ if(s&&s.name) fees.by_sheet[s.name]=rate; });
-  fees.override={rate, since}; fees.ts=new Date().toISOString();
+  const fs=$('p_filter_sheet')?$('p_filter_sheet').value:'';
+  const fees={...(_feeRates||{})};
+  if(fs){   // 시트 필터가 있으면 그 시트의 계좌만 — 적용일 전 기록·다른 계좌는 그대로
+    if(!confirm(`'${fs}' 시트의 계좌에만 수수료율 ${pct}% 를 ${since} 부터 적용할까요?\n(적용일 전 기록과 다른 계좌는 바뀌지 않습니다. 같은 계좌의 다른 시트는 봇이 반영합니다)`)) return;
+    const old=(fees.sheet_overrides||{})[fs]; const today=_ymd(new Date(Date.now()+9*3600e3).toISOString());
+    const prev=(old && today>=String(old.since||'')) ? old.prev : (feeRate(fs) ?? FEE_RATE);
+    fees.sheet_overrides={...(fees.sheet_overrides||{}), [fs]:{rate, since, prev}};
+    if(today>=since){ fees.by_sheet={...(fees.by_sheet||{}), [fs]:rate}; }
+  } else {
+    if(!confirm(`시트 필터가 '전체'입니다. 모든 시트·PC에 수수료율 ${pct}% 를 ${since} 부터 적용할까요?\n(특정 계좌만 바꾸려면 취소하고 시트 필터를 먼저 고르세요)`)) return;
+    fees.by_sheet={}; fees.by_account={};
+    Object.values(_sheets||{}).forEach(s=>{ if(s&&s.name) fees.by_sheet[s.name]=rate; });
+    fees.override={rate, since};
+  }
+  fees.ts=new Date().toISOString();
   try {
     const r=await fetch(`${URL_}/rest/v1/sheets?on_conflict=user_id,name`, { method:'POST', headers:{ apikey:KEY_, Authorization:'Bearer '+TOKEN_, 'Content-Type':'application/json', Prefer:'resolution=merge-duplicates,return=minimal' },
       body: JSON.stringify([{name:'__fees__', payload:fees, version:1}]) });
     if(!r.ok){ $('pnl_msg').textContent=`요율 저장 실패 ${r.status}: ${await r.text()}`; return; }
     _feeRates=fees;
   } catch(e){ $('pnl_msg').textContent='요율 저장 오류: '+e; return; }
-  for (const id of Object.keys(_agentNames||{})) await sendCmd(id, 'set_fee_override', {rate, since});
-  $('pnl_msg').textContent=`협의 요율 ${pct}% 적용 — 모든 시트(웹) 즉시, 봇은 켜질 때 반영`;
+  for (const id of Object.keys(_agentNames||{})) await sendCmd(id, 'set_fee_override', fs ? {rate, since, sheet:fs} : {rate, since});
+  $('pnl_msg').textContent= fs ? `'${fs}' 계좌 협의 요율 ${pct}% (${since}~) 적용 — 적용일 전 기록은 그대로` : `협의 요율 ${pct}% 적용 — 모든 시트(웹) 즉시, 봇은 켜질 때 반영`;
+  showFeeOverride();
 }
-function showFeeOverride(){ const o=(_feeRates||{}).override; const el=$('fee_ov_now'); if(el) el.textContent = o&&o.rate ? `현재 협의 ${(o.rate*100).toFixed(3)}% (${o.since}~)` : ''; }
+function showFeeOverride(){
+  const o=(_feeRates||{}).override; const el=$('fee_ov_now'); if(!el) return;
+  const fs=$('p_filter_sheet')?$('p_filter_sheet').value:''; const so=fs?((_feeRates||{}).sheet_overrides||{})[fs]:null;
+  let s = o&&o.rate ? `전체 협의 ${(o.rate*100).toFixed(3)}% (${o.since}~)` : '';
+  if(so&&so.rate) s += `${s?' · ':''}이 시트 계좌 ${(so.rate*100).toFixed(3)}% (${so.since}~, 그 전 ${so.prev?(so.prev*100).toFixed(3)+'%':'-'})`;
+  el.textContent=s;
+  const b=$('fee_ov_btn'); if(b) b.textContent = fs ? '이 시트 계좌에 적용' : '모든 PC에 적용';
+}
 // 필터한 시트의 기존 기록 수수료를 실제 요율로 일괄 재계산(1센트 넘게 다른 행만 PATCH)
 async function recalcFees(){
   const fs=$('p_filter_sheet')?$('p_filter_sheet').value:'';
   if(!fs){ $('pnl_msg').textContent='시트 필터를 먼저 고르세요.'; return; }
-  const rate=feeRate(fs);
-  const targets=_trades.filter(t=>t.sheet===fs).map(t=>({t, fee: feeOf(fs, Number(t.price)||0, Number(t.qty)||0)})).filter(x=>Math.abs(x.fee-(Number(x.t.fee)||0))>0.01);
-  if(!targets.length){ $('pnl_msg').textContent=`${fs}: 이미 ${(rate*100).toFixed(3)}% 기준입니다.`; return; }
-  if(!confirm(`${fs} ${targets.length}건의 수수료를 ${(rate*100).toFixed(3)}% 기준으로 다시 계산할까요?`)) return;
+  const rate=feeRate(fs) ?? FEE_RATE;
+  const targets=_trades.filter(t=>t.sheet===fs).map(t=>({t, fee: feeOf(fs, Number(t.price)||0, Number(t.qty)||0, t.date)})).filter(x=>x.fee!=null && Math.abs(x.fee-(Number(x.t.fee)||0))>0.01);
+  if(!targets.length){ $('pnl_msg').textContent=`${fs}: 바꿀 행이 없습니다(각 행의 날짜에 맞는 요율로 이미 기록됨).`; return; }
+  const ds=targets.map(x=>String(x.t.date)).sort();
+  if(!confirm(`${fs} ${targets.length}건(${ds[0]} ~ ${ds[ds.length-1]})의 수수료를 각 행 날짜의 요율로 다시 계산할까요?\n(협의 적용일 전 행은 그 전 요율 유지)`)) return;
   let n=0;
   for (const {t,fee} of targets){
     try {
@@ -1847,7 +1880,7 @@ async function recalcFees(){
     } catch(e){}
     if(n%20===0) $('pnl_msg').textContent=`수수료 재계산 중… ${n}/${targets.length}`;
   }
-  $('pnl_msg').textContent=`수수료 재계산 완료: ${fs} ${n}건 → ${(rate*100).toFixed(3)}%`; drawPnl();
+  $('pnl_msg').textContent=`수수료 재계산 완료: ${fs} ${n}건 (오늘 요율 ${(rate*100).toFixed(3)}%)`; drawPnl();
 }
 function autofillTrade(){
   const sheet=$('p_sheet')?$('p_sheet').value.trim():'';
@@ -2099,7 +2132,9 @@ async function editField(id, field){
   const num = field==='qty' ? parseInt(v) : parseFloat(v);
   if (!(num>0)) { $('pnl_msg').textContent=`${label}은 0보다 커야 합니다`; return; }
   const price = field==='price' ? num : Number(t.price), qty = field==='qty' ? num : Number(t.qty);
-  const body = { [field]: num, fee: feeOf(t.sheet, price, qty) };
+  const amt0=Number(t.price)*Number(t.qty);
+  const fee = feeOf(t.sheet, price, qty, t.date) ?? (amt0>0 ? Math.round(price*qty*(Number(t.fee)||0)/amt0*100)/100 : 0);
+  const body = { [field]: num, fee };
   try {
     const r = await fetch(`${URL_}/rest/v1/trades?id=eq.${encodeURIComponent(id)}`, {
       method:'PATCH', headers:{ apikey:KEY_, Authorization:'Bearer '+TOKEN_, 'Content-Type':'application/json', Prefer:'return=minimal' },
