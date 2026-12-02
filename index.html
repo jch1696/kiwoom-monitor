@@ -812,6 +812,43 @@ let _agentNames = {};
 // 공포·탐욕 지수(봇이 1시간마다 올림): 미국 주식(CNN) + 암호화폐(alternative.me)
 function fngLabel(v){ v=Number(v); if(!(v>=0)) return '-'; return v<25?'극단적 공포':v<45?'공포':v<55?'중립':v<75?'탐욕':'극단적 탐욕'; }
 function fngColor(v){ v=Number(v); return v<25?'#e24b4a':v<45?'#f08c4a':v<55?'#c9c9c9':v<75?'#8fd14f':'#1DB954'; }
+// 1년 추이 그래프(선). 마우스를 올리면 그날 값이 아래에 나온다. refs = 기준선(점선)
+let _fngHist = {};
+function fngChart(id, hist, opt){
+  if(!hist || hist.length<5) return '';
+  const Wd=300, Hd=70, vs=hist.map(h=>Number(h[1])), mn=Math.min(...vs), mx=Math.max(...vs);
+  let lo=opt.lo!=null?Math.min(opt.lo,mn):mn, hi=opt.hi!=null?Math.max(opt.hi,mx):mx; if(hi-lo<1e-9) hi=lo+1;
+  const pad=(hi-lo)*0.06; if(opt.lo==null) lo-=pad; if(opt.hi==null) hi+=pad;
+  const X=i=>i/(hist.length-1)*Wd, Y=v=>Hd-(v-lo)/(hi-lo)*Hd;
+  const pts=vs.map((v,i)=>X(i).toFixed(1)+','+Y(v).toFixed(1)).join(' ');
+  const refs=(opt.refs||[]).filter(r=>r>lo&&r<hi).map(r=>`<line x1="0" x2="${Wd}" y1="${Y(r).toFixed(1)}" y2="${Y(r).toFixed(1)}" stroke="#4a5266" stroke-dasharray="3 3" vector-effect="non-scaling-stroke"/>`).join('');
+  const def=`최저 ${opt.fmt(mn)} · 최고 ${opt.fmt(mx)}${(opt.refs||[]).length?' · 점선 '+opt.refs.join('/'):''}`;
+  _fngHist[id]={hist, fmt:opt.fmt, def};
+  return `<div style="margin-top:10px"><svg viewBox="0 0 ${Wd} ${Hd}" preserveAspectRatio="none" style="width:100%;height:78px;display:block;cursor:crosshair;background:#151922;border-radius:4px" onmousemove="fngHover(event,'${id}')" onmouseleave="fngHover(null,'${id}')">${refs}<polyline points="${pts}" fill="none" stroke="#7aa7ff" stroke-width="1.6" stroke-linejoin="round" vector-effect="non-scaling-stroke"/><line id="fngx_${id}" y1="0" y2="${Hd}" stroke="#c9c9c9" vector-effect="non-scaling-stroke" style="display:none"/></svg>
+    <div class="row" style="display:flex;justify-content:space-between;color:#9aa0a6;font-size:11px;margin-top:2px"><span>${esc(hist[0][0].slice(2))}</span><span id="fngv_${id}">${esc(def)}</span><span>${esc(hist[hist.length-1][0].slice(5))}</span></div></div>`;
+}
+function fngHover(e, id){
+  const o=_fngHist[id], lab=$('fngv_'+id), ln=$('fngx_'+id); if(!o||!lab||!ln) return;
+  if(!e){ lab.textContent=o.def; lab.style.color=''; ln.style.display='none'; return; }
+  const r=e.currentTarget.getBoundingClientRect(), n=o.hist.length-1;
+  const i=Math.max(0,Math.min(n,Math.round((e.clientX-r.left)/r.width*n)));
+  lab.textContent=o.hist[i][0]+' · '+o.fmt(Number(o.hist[i][1])); lab.style.color='#fff';
+  ln.setAttribute('x1',i/n*300); ln.setAttribute('x2',i/n*300); ln.style.display='';
+}
+function hyColor(r){ r=String(r||''); return r==='extreme fear'?'#e24b4a':r==='fear'?'#f08c4a':r==='neutral'?'#c9c9c9':r==='greed'?'#8fd14f':'#1DB954'; }
+const HY_KO = {'extreme fear':'극단적 공포', 'fear':'공포', 'neutral':'중립', 'greed':'탐욕', 'extreme greed':'극단적 탐욕'};
+function hyCard(d){
+  if(!d || d.score==null) return `<div class="card"><div class="lnhead">하이일드 스프레드</div><div class="row">자료 없음 (봇 업데이트 후 표시)</div></div>`;
+  const v=Number(d.score), prev=d.prev_close!=null?Number(d.prev_close):null, delta=prev!=null?(v-prev):null, col=hyColor(d.rating);
+  const hist=[['전일',d.prev_close],['1주 전',d.week],['1달 전',d.month],['1년 전',d.year]].filter(x=>x[1]!=null)
+    .map(x=>`<span style="margin-right:10px;color:#9aa0a6">${x[0]} <b style="color:#e6e6e6">${Number(x[1]).toFixed(2)}</b></span>`).join('');
+  return `<div class="card" title="하이일드(투기등급) 채권과 투자등급 채권의 금리 차이(%p, CNN 집계). 벌어질수록 시장이 위험을 꺼린다는 뜻. 공포/탐욕 판정은 CNN 기준(최근 흐름 대비)">
+    <div class="lnhead">하이일드 스프레드 <span style="font-size:22px;font-weight:700;color:${col};margin-left:8px">${v.toFixed(2)}%p</span>
+      <span style="color:${col};margin-left:6px">${HY_KO[d.rating]||''}</span>
+      ${delta==null?'':`<span style="color:${delta>0?'#e24b4a':'#1DB954'};margin-left:8px">${delta>=0?'▲':'▼'}${Math.abs(delta).toFixed(2)}</span>`}</div>
+    <div class="row" style="margin-top:6px;color:#9aa0a6">투기등급 − 투자등급 채권 금리 차. 벌어지면(↑) 위험 회피</div>
+    <div class="row" style="margin-top:4px">${hist}</div>${fngChart('hy', d.hist, {fmt:x=>x.toFixed(2)+'%p'})}</div>`;
+}
 function fngGauge(title, d){
   if(!d || d.score==null) return `<div class="card"><div class="lnhead">${esc(title)}</div><div class="row">자료 없음</div></div>`;
   const v=Number(d.score), pct=Math.max(0,Math.min(100,v));
@@ -827,7 +864,7 @@ function fngGauge(title, d){
       <div style="position:absolute;left:calc(${pct}% - 6px);top:-4px;width:12px;height:18px;border-radius:3px;background:#fff;border:2px solid #111"></div>
     </div>
     <div class="row" style="display:flex;justify-content:space-between;color:#9aa0a6;font-size:11px"><span>0 극단적 공포</span><span>50</span><span>극단적 탐욕 100</span></div>
-    <div class="row" style="margin-top:4px">${hist}</div></div>`;
+    <div class="row" style="margin-top:4px">${hist}</div>${fngChart(title.indexOf('암호')>=0?'crypto':'stock', d.hist, {lo:0, hi:100, refs:[25,75], fmt:x=>Math.round(x)+' '+fngLabel(x)})}</div>`;
 }
 function vixColor(v){ v=Number(v); return v<15?'#1DB954':v<20?'#8fd14f':v<25?'#c9c9c9':v<30?'#f08c4a':'#e24b4a'; }
 function vixLabel(v){ v=Number(v); if(!(v>=0)) return '-'; return v<15?'안정 — 그리드에 가장 좋은 구간':v<20?'보통':v<25?'경계 — 사다리 깊어질 수 있음':v<30?'불안 — 현금 여유 확인':'공포 — 매도 끊기는 구간(반등 대비)'; }
@@ -845,14 +882,14 @@ function vixCard(d){
     </div>
     <div class="row" style="display:flex;justify-content:space-between;color:#9aa0a6;font-size:11px"><span>10</span><span>20</span><span>30</span><span>50</span></div>
     <div class="row" style="margin-top:4px;color:${vixColor(v)}">${vixLabel(v)}</div>
-    <div class="row" style="margin-top:4px">${hist}</div></div>`;
+    <div class="row" style="margin-top:4px">${hist}</div>${fngChart('vix', d.hist, {refs:[20,30], fmt:x=>x.toFixed(1)})}</div>`;
 }
 function renderFng(p){
   const box=$('fng'); if(!box) return;
   if(!p){ box.innerHTML=''; return; }
   const ts = p._ts ? new Date(p._ts) : null;
   box.innerHTML = `<h2>공포·탐욕 지수 <span class="row" style="font-weight:normal;color:#9aa0a6">${ts?fmtAgo(ts):''}</span></h2>
-    <div class="grid">${fngGauge('미국 주식 (CNN)', p.stock)}${vixCard(p.vix)}${fngGauge('암호화폐', p.crypto)}</div>`;
+    <div class="grid">${fngGauge('미국 주식 (CNN)', p.stock)}${vixCard(p.vix)}${hyCard(p.hy)}${fngGauge('암호화폐', p.crypto)}</div>`;
 }
 function renderAgents(rows){
   _agentNames = {};
