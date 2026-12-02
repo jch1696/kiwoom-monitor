@@ -822,10 +822,10 @@ function fngChart(id, hist, opt){
   const X=i=>i/(hist.length-1)*Wd, Y=v=>Hd-(v-lo)/(hi-lo)*Hd;
   const pts=vs.map((v,i)=>X(i).toFixed(1)+','+Y(v).toFixed(1)).join(' ');
   const refs=(opt.refs||[]).filter(r=>r>lo&&r<hi).map(r=>`<line x1="0" x2="${Wd}" y1="${Y(r).toFixed(1)}" y2="${Y(r).toFixed(1)}" stroke="#4a5266" stroke-dasharray="3 3" vector-effect="non-scaling-stroke"/>`).join('');
-  const def=`최저 ${opt.fmt(mn)} · 최고 ${opt.fmt(mx)}${(opt.refs||[]).length?' · 점선 '+opt.refs.join('/'):''}`;
+  const num=opt.num||opt.fmt, def=`1년 최저 ${num(mn)} · 최고 ${num(mx)}`;
   _fngHist[id]={hist, fmt:opt.fmt, def};
   return `<div style="margin-top:10px"><svg viewBox="0 0 ${Wd} ${Hd}" preserveAspectRatio="none" style="width:100%;height:78px;display:block;cursor:crosshair;background:#151922;border-radius:4px" onmousemove="fngHover(event,'${id}')" onmouseleave="fngHover(null,'${id}')">${refs}<polyline points="${pts}" fill="none" stroke="#7aa7ff" stroke-width="1.6" stroke-linejoin="round" vector-effect="non-scaling-stroke"/><line id="fngx_${id}" y1="0" y2="${Hd}" stroke="#c9c9c9" vector-effect="non-scaling-stroke" style="display:none"/></svg>
-    <div class="row" style="display:flex;justify-content:space-between;color:#9aa0a6;font-size:11px;margin-top:2px"><span>${esc(hist[0][0].slice(2))}</span><span id="fngv_${id}">${esc(def)}</span><span>${esc(hist[hist.length-1][0].slice(5))}</span></div></div>`;
+    <div class="row" style="display:flex;justify-content:space-between;color:#9aa0a6;font-size:11px;margin-top:2px"><span style="white-space:nowrap">${esc(hist[0][0].slice(2,7))}</span><span id="fngv_${id}" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:0 6px">${esc(def)}</span><span style="white-space:nowrap">${esc(hist[hist.length-1][0].slice(5))}</span></div></div>`;
 }
 function fngHover(e, id){
   const o=_fngHist[id], lab=$('fngv_'+id), ln=$('fngx_'+id); if(!o||!lab||!ln) return;
@@ -843,10 +843,10 @@ function hyCard(d){
   const hist=[['전일',d.prev_close],['1주 전',d.week],['1달 전',d.month],['1년 전',d.year]].filter(x=>x[1]!=null)
     .map(x=>`<span style="margin-right:10px;color:#9aa0a6">${x[0]} <b style="color:#e6e6e6">${Number(x[1]).toFixed(2)}</b></span>`).join('');
   return `<div class="card" title="하이일드(투기등급) 채권과 투자등급 채권의 금리 차이(%p, CNN 집계). 벌어질수록 시장이 위험을 꺼린다는 뜻. 공포/탐욕 판정은 CNN 기준(최근 흐름 대비)">
-    <div class="lnhead">하이일드 스프레드 <span style="font-size:22px;font-weight:700;color:${col};margin-left:8px">${v.toFixed(2)}%p</span>
-      <span style="color:${col};margin-left:6px">${HY_KO[d.rating]||''}</span>
-      ${delta==null?'':`<span style="color:${delta>0?'#e24b4a':'#1DB954'};margin-left:8px">${delta>=0?'▲':'▼'}${Math.abs(delta).toFixed(2)}</span>`}</div>
-    <div class="row" style="margin-top:6px;color:#9aa0a6">투기등급 − 투자등급 채권 금리 차. 벌어지면(↑) 위험 회피</div>
+    <div class="lnhead"><span style="white-space:nowrap">하이일드 스프레드</span> <span style="white-space:nowrap"><span style="font-size:22px;font-weight:700;color:${col};margin-left:8px">${v.toFixed(2)}</span><span style="color:${col};font-size:12px">%p</span>
+      <span style="color:${col};margin-left:6px">${HY_KO[d.rating]||''}</span></span>
+      ${delta==null?'':`<span style="white-space:nowrap;color:${delta>0?'#e24b4a':delta<0?'#1DB954':'#9aa0a6'};margin-left:8px">${delta>=0?'▲':'▼'}${Math.abs(delta).toFixed(2)}</span>`}</div>
+    <div class="row" style="margin-top:6px;color:#9aa0a6">투기등급−투자등급 금리 차 · 벌어지면 위험 회피</div>
     <div class="row" style="margin-top:4px">${hist}</div>${fngChart('hy', d.hist, {fmt:x=>x.toFixed(2)+'%p'})}</div>`;
 }
 function fngGauge(title, d){
@@ -864,7 +864,7 @@ function fngGauge(title, d){
       <div style="position:absolute;left:calc(${pct}% - 6px);top:-4px;width:12px;height:18px;border-radius:3px;background:#fff;border:2px solid #111"></div>
     </div>
     <div class="row" style="display:flex;justify-content:space-between;color:#9aa0a6;font-size:11px"><span>0 극단적 공포</span><span>50</span><span>극단적 탐욕 100</span></div>
-    <div class="row" style="margin-top:4px">${hist}</div>${fngChart(title.indexOf('암호')>=0?'crypto':'stock', d.hist, {lo:0, hi:100, refs:[25,75], fmt:x=>Math.round(x)+' '+fngLabel(x)})}</div>`;
+    <div class="row" style="margin-top:4px">${hist}</div>${fngChart(title.indexOf('암호')>=0?'crypto':'stock', d.hist, {lo:0, hi:100, refs:[25,75], fmt:x=>Math.round(x)+' '+fngLabel(x), num:x=>Math.round(x)})}</div>`;
 }
 function vixColor(v){ v=Number(v); return v<15?'#1DB954':v<20?'#8fd14f':v<25?'#c9c9c9':v<30?'#f08c4a':'#e24b4a'; }
 function vixLabel(v){ v=Number(v); if(!(v>=0)) return '-'; return v<15?'안정 — 그리드에 가장 좋은 구간':v<20?'보통':v<25?'경계 — 사다리 깊어질 수 있음':v<30?'불안 — 현금 여유 확인':'공포 — 매도 끊기는 구간(반등 대비)'; }
